@@ -625,3 +625,86 @@ async def test_paired_send_returns_partial_failure_without_resending_success():
     with pytest.raises(ValueError):
         await malformed(event)
     assert sender.send.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_mailtrap_delivery_renders_html_and_retries_transient_errors(monkeypatch):
+    from mailtrap.exceptions import APIError, AuthorizationError
+
+    sent_mails = []
+    client_kwargs = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            client_kwargs.append(kwargs)
+
+        def send(self, mail):
+            sent_mails.append(mail)
+            if len(sent_mails) == 1:
+                raise APIError(503, errors=["Temporary backend outage"])
+            return {"success": True, "message_ids": ["mt-msg-001"]}
+
+    monkeypatch.setattr("src.services.email_service.mt.MailtrapClient", FakeClient)
+    monkeypatch.setattr("src.services.email_service.asyncio.sleep", AsyncMock())
+
+    config = settings(
+        app_env="production",
+        smtp_host="",
+        smtp_from_email="hello@demomailtrap.co",
+        smtp_from_name="Conecta Nexus",
+        mailtrap_api_token="mt-test-token-123",
+    )
+    receipt = await EmailDispatcher(config).send(accepted("student"))
+    assert receipt == DeliveryReceipt("mt-msg-001", 2)
+    assert client_kwargs[-1] == {
+        "token": "mt-test-token-123",
+        "sandbox": False,
+        "sandbox_id": None,
+    }
+    delivered = sent_mails[-1]
+    assert delivered.sender.email == "hello@demomailtrap.co"
+    assert delivered.sender.name == "Conecta Nexus"
+    assert [addr.email for addr in delivered.to] == [STUDENT]
+    assert delivered.subject == "Tu postulación fue aceptada"
+    assert COMPANY in delivered.text
+    assert COMPANY in delivered.html
+    assert delivered.category == "application_accepted"
+
+    class UnauthorizedClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def send(self, mail):
+            raise AuthorizationError(errors=["Invalid token"])
+
+    monkeypatch.setattr("src.services.email_service.mt.MailtrapClient", UnauthorizedClient)
+    with pytest.raises(DeliveryError) as failure:
+        await EmailDispatcher(config).send(created())
+    assert (failure.value.reason, failure.value.attempts) == ("permanent", 1)
+
+
+def test_mailtrap_settings_validation():
+    prod = settings(
+        app_env="production",
+        smtp_host="",
+        mailtrap_api_token="mt-test-token-123",
+    )
+    assert prod.email_transport_enabled is True
+
+    empty = settings(
+        app_env="production",
+        smtp_host="",
+        mailtrap_api_token="",
+        mailtrap_sandbox_id="",
+    )
+    assert empty.mailtrap_api_token is None
+    assert empty.mailtrap_sandbox_id is None
+    assert empty.email_transport_enabled is False
+
+    with pytest.raises(ValidationError):
+        settings(
+            app_env="production",
+            smtp_host="",
+            mailtrap_api_token="mt-test-token-123",
+            mailtrap_sandbox=True,
+        )

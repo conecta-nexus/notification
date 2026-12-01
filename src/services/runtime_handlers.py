@@ -70,7 +70,7 @@ async def _dispatch_accepted_emails(
     if event.type != "APPLICATION_ACCEPTED":
         return
     if not (
-        settings.smtp_host
+        settings.email_transport_enabled
         and settings.smtp_from_email
         and settings.frontend_base_url
     ):

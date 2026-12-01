@@ -120,6 +120,38 @@ async def test_runtime_dispatcher_persists_notifications_and_sends_emails():
     assert mailer.send.await_count == 2
 
 
+@pytest.mark.asyncio
+async def test_runtime_dispatcher_triggers_mailer_when_mailtrap_enabled():
+    settings = _test_settings(
+        app_env="production",
+        smtp_host="",
+        smtp_from_email="hello@demomailtrap.co",
+        mailtrap_api_token="mt-test-token-123",
+        frontend_base_url="https://gateway.example.org",
+    )
+    session_factory, _ = _fake_session_factory()
+    mailer = MagicMock()
+    mailer.send = AsyncMock()
+    dispatcher = build_runtime_dispatcher(settings, session_factory, email_dispatcher=mailer)
+
+    await dispatcher.dispatch(
+        AcceptedEvent(
+            type="APPLICATION_ACCEPTED",
+            payload=ApplicationAccepted(
+                application_id=uuid4(),
+                student_id=uuid4(),
+                company_id=uuid4(),
+                contacts={
+                    "student_email": "student@ufps.edu.co",
+                    "company_email": "talent@acme.co",
+                    "challenge_title": "Cloud Lab",
+                },
+            ),
+        )
+    )
+    assert mailer.send.await_count == 2
+
+
 def test_create_app_with_default_handlers_wires_runtime_dispatcher(monkeypatch):
     settings = _test_settings()
     with TestClient(create_app(settings, default_handlers=True)) as client:

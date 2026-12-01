@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     smtp_tls_mode: Literal["plain", "starttls", "tls"] = "plain"
     smtp_timeout: float = Field(default=10, gt=0, le=120, allow_inf_nan=False)
     smtp_retry_base_delay: float = Field(default=1, gt=0, le=60, allow_inf_nan=False)
+    mailtrap_api_token: SecretStr | None = None
+    mailtrap_sandbox: bool = False
+    mailtrap_sandbox_id: str | None = None
     frontend_base_url: AnyHttpUrl | None = None
 
     @field_validator(
@@ -63,6 +66,8 @@ class Settings(BaseSettings):
         "smtp_username",
         "smtp_password",
         "smtp_from_email",
+        "mailtrap_api_token",
+        "mailtrap_sandbox_id",
         "frontend_base_url",
         mode="before",
     )
@@ -71,6 +76,11 @@ class Settings(BaseSettings):
         if value == "":
             return None
         return value
+
+    @property
+    def email_transport_enabled(self) -> bool:
+        """Return True when either Mailtrap API or SMTP transport is configured."""
+        return bool(self.mailtrap_api_token or self.smtp_host)
 
     @field_validator("smtp_from_email", mode="before")
     @classmethod
@@ -120,6 +130,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SMTP credentials and production delivery require TLS."
                 )
+        if self.mailtrap_api_token and self.mailtrap_sandbox and not self.mailtrap_sandbox_id:
+            raise ValueError(
+                "Configure MAILTRAP_SANDBOX_ID when MAILTRAP_SANDBOX is enabled."
+            )
         return self
 
     @field_validator(
