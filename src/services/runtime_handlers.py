@@ -57,7 +57,7 @@ def _build_notification_rows(event: Event) -> list[Notification]:
                 event_type=event.type,
                 title="Decisión sobre tu postulación",
                 message=f"Tu postulación no fue seleccionada: {event.payload.feedback_reason}",
-                link_url="/challenges",
+                link_url="/me",
             )
         ]
 

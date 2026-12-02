@@ -117,6 +117,7 @@ async def test_runtime_dispatcher_persists_notifications_and_sends_emails():
     assert added[2].user_id == company_id
     assert added[3].user_id == student_id
     assert added[3].event_type == "APPLICATION_REJECTED"
+    assert added[3].link_url == "/me"
     assert mailer.send.await_count == 2
 
 
