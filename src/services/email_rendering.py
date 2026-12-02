@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -103,7 +104,22 @@ JINJA = Environment(
 )
 
 
-def build_message(settings: Settings, context: TransactionalEmail) -> EmailMessage:
+@dataclass(frozen=True)
+class RenderedEmail:
+    """Provider-agnostic rendered transactional email payload."""
+
+    sender: str
+    sender_name: str
+    recipient: str
+    subject: str
+    text: str
+    html: str
+    message_id: str
+    category: str
+
+
+def render_email(settings: Settings, context: TransactionalEmail) -> RenderedEmail:
+    """Render templates and metadata shared across SMTP and Mailtrap transports."""
     if not (sender := settings.smtp_from_email) or not settings.frontend_base_url:
         raise ValueError(
             "Configure a sender and frontend origin before rendering email."
@@ -122,24 +138,41 @@ def build_message(settings: Settings, context: TransactionalEmail) -> EmailMessa
         "action_url": origin + route,
         "action_label": action,
     }
-    message = EmailMessage()
-    message["From"] = Address(display_name=settings.smtp_from_name, addr_spec=sender)
-    message["To"] = Address(addr_spec=context.recipient)
-    message["Subject"] = subject
-    message["Date"] = format_datetime(datetime.now(UTC))
     domain = sender.rsplit("@", 1)[1]
-    message["Message-ID"] = (
+    message_id = (
         f"<{context.delivery_id}@{domain}>"
         if context.delivery_id
         else make_msgid(domain=domain)
     )
+    return RenderedEmail(
+        sender=sender,
+        sender_name=settings.smtp_from_name,
+        recipient=context.recipient,
+        subject=subject,
+        text=JINJA.get_template(template + ".txt").render(values),
+        html=JINJA.get_template(template + ".html").render(values),
+        message_id=message_id,
+        category=template,
+    )
+
+
+def build_message(settings: Settings, context: TransactionalEmail) -> EmailMessage:
+    rendered = render_email(settings, context)
+    message = EmailMessage()
+    message["From"] = Address(
+        display_name=rendered.sender_name, addr_spec=rendered.sender
+    )
+    message["To"] = Address(addr_spec=rendered.recipient)
+    message["Subject"] = rendered.subject
+    message["Date"] = format_datetime(datetime.now(UTC))
+    message["Message-ID"] = rendered.message_id
     message.set_content(
-        JINJA.get_template(template + ".txt").render(values),
+        rendered.text,
         charset="utf-8",
         cte="quoted-printable",
     )
     message.add_alternative(
-        JINJA.get_template(template + ".html").render(values),
+        rendered.html,
         subtype="html",
         charset="utf-8",
         cte="quoted-printable",
